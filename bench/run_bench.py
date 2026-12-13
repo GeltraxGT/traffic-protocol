@@ -12,7 +12,7 @@ returns metrics missing required keys, exit 1 and write nothing
 
 Assumed core interface (SPEC.md section 13):
     from traffic.core import simulate
-    metrics = simulate(scenario, policy, seed, ticks) -> dict
+    metrics = simulate(policy=policy, scenario=scenario, seed=seed, ticks=ticks) -> dict
 
 Exit codes: 0 success, 2 refused (core absent), 1 error/usage.
 Python stdlib only.
@@ -116,7 +116,7 @@ def load_simulate():
     if simulate is None or not callable(simulate):
         raise CoreBroken(
             "traffic.core is present but exposes no callable "
-            "simulate(scenario, policy, seed, ticks); see SPEC.md "
+             "simulate(policy=..., scenario=..., seed=..., ticks=...); see SPEC.md "
             "section 13 for the assumed interface."
         )
     return simulate
@@ -130,12 +130,9 @@ def call_simulate(simulate, scenario, policy, seed, ticks):
     last form so real core bugs are not masked as signature issues.
     """
     attempts = [
-        lambda: simulate(scenario, policy, seed, ticks),
         lambda: simulate(
-            scenario=scenario, policy=policy, seed=seed, ticks=ticks
+            policy=policy, scenario=scenario, seed=seed, ticks=ticks
         ),
-        lambda: simulate(scenario, policy, seed),
-        lambda: simulate(scenario=scenario, policy=policy, seed=seed),
     ]
     last_exc = None
     for attempt in attempts:
