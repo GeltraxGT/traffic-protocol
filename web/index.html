@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Traffic Protocol — in-browser junction simulation</title>
+<meta name="description" content="Signal timing for request flow: FIFO vs fixed round-robin vs adaptive Traffic Protocol on identical seeded demand. In-browser simulation; bench numbers are authoritative.">
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="site-header">
+  <p class="kicker">Crazy slate 8 · GeltraxGT · simulation + protocol sketch</p>
+  <h1>Traffic Protocol</h1>
+  <p class="lede">One junction, four approaches, a pedestrian phase. Three signal
+  policies — <strong>FIFO</strong>, <strong>fixed round-robin</strong>, and the
+  <strong>adaptive Traffic Protocol</strong> — replayed on
+  <em>identical seeded demand</em>, so the only difference is the policy.</p>
+  <p class="honest-label" role="note"><strong>Labelled in-browser simulation.</strong>
+  This page mirrors the contract rules in miniature (discrete ticks, yellow
+  lost time, finite storage, ped guard, preemption). It is not a
+  traffic-engineering tool and not an IETF standard. The repository bench
+  numbers are authoritative; honest losses are published, not hidden.</p>
+</header>
+
+<main>
+  <section class="controls" aria-label="Simulation controls">
+    <fieldset class="control-group">
+      <legend>Policy (same demand trace)</legend>
+      <label><input type="radio" name="policy" id="policy-fifo" value="fifo"> FIFO — oldest first</label>
+      <label><input type="radio" name="policy" id="policy-round_robin" value="round_robin"> Round-robin — fixed splits</label>
+      <label><input type="radio" name="policy" id="policy-adaptive" value="adaptive" checked> Adaptive — Traffic Protocol</label>
+    </fieldset>
+
+    <div class="control-group">
+      <label for="scenario">Scenario</label>
+      <select id="scenario">
+        <option value="balanced" selected>Balanced</option>
+        <option value="rush_hour">Rush hour (NS-heavy)</option>
+        <option value="side_street">Side street (EW-heavy)</option>
+        <option value="pedestrian_heavy">Pedestrian heavy</option>
+        <option value="platoon">Platoon / green wave</option>
+        <option value="overload">Overload / gridlock</option>
+        <option value="light">Light (sparse)</option>
+      </select>
+      <label for="seed">Demand seed</label>
+      <input id="seed" type="number" value="42" min="1" max="999999" step="1">
+    </div>
+
+    <div class="control-group transport">
+      <button type="button" id="pauseBtn" aria-pressed="false">Pause</button>
+      <button type="button" id="stepBtn">Step 1 tick</button>
+      <button type="button" id="resetBtn">Replay same demand</button>
+      <label for="speed">Speed</label>
+      <select id="speed">
+        <option value="0.5">0.5×</option>
+        <option value="1" selected>1×</option>
+        <option value="2">2×</option>
+        <option value="4">4×</option>
+      </select>
+    </div>
+    <p class="keys">Keyboard: all controls are native and tabbable.
+    Shortcuts (outside text fields): <kbd>P</kbd> pause/resume,
+    <kbd>.</kbd> step, <kbd>R</kbd> replay.</p>
+    <p id="traceInfo" class="trace-info">Demand trace: generating…</p>
+  </section>
+
+  <div class="layout">
+    <section class="stage" aria-label="Junction view">
+      <p id="phaseLabel" class="phase-label">Phase: loading…</p>
+      <div class="canvas-wrap">
+        <canvas id="junction" width="720" height="560" role="img"
+          aria-label="Canvas drawing of a four-way junction: North, East, South and West approaches with queued vehicles, signal heads, and pedestrian crossings. Exact numbers are in the counters panel beside it."></canvas>
+        <p id="loading" class="loading" role="status">Loading simulation…</p>
+      </div>
+      <p id="liveSummary" class="visually-hidden" aria-live="polite"></p>
+      <p class="stage-note">Vehicles carry their approach letter (N/E/S/W);
+      trucks are longer, emergency vehicles are marked “!”. Signal heads show
+      R/Y/G letters as well as colour — nothing here is colour alone.</p>
+    </section>
+
+    <section class="panel" aria-label="Counters">
+      <h2>Counters, in words</h2>
+      <dl class="counters">
+        <div><dt>Tick</dt><dd id="cTick">0</dd></div>
+        <div><dt>Completed vehicles</dt><dd id="cCompleted">0</dd></div>
+        <div><dt>Arrived vehicles</dt><dd id="cArrived">0</dd></div>
+        <div><dt>Mean delay (ticks)</dt><dd id="cMeanDelay">—</dd></div>
+        <div><dt>p95 delay (ticks)</dt><dd id="cP95Delay">—</dd></div>
+        <div><dt>Pedestrians crossed</dt><dd id="cPedDone">0</dd></div>
+        <div><dt>Ped mean wait (ticks)</dt><dd id="cPedMean">—</dd></div>
+        <div><dt>Ped max wait (ticks)</dt><dd id="cPedMax">—</dd></div>
+        <div><dt>Oldest ped waiting now</dt><dd id="cPedOldest">none</dd></div>
+        <div><dt>Queues N / E / S / W / PED</dt><dd id="cQueues">0 / 0 / 0 / 0 / 0</dd></div>
+        <div><dt>Blocked upstream now (spillback)</dt><dd id="cBlockedNow">0</dd></div>
+        <div><dt>Blocked arrivals, total</dt><dd id="cBlockedTotal">0</dd></div>
+        <div><dt>Wasted green ticks</dt><dd id="cWasted">0</dd></div>
+        <div><dt>Phase switches</dt><dd id="cSwitches">0</dd></div>
+        <div><dt>Emergency preemptions</dt><dd id="cPreempt">0</dd></div>
+        <div><dt>Throughput (vehicles/tick)</dt><dd id="cThroughput">—</dd></div>
+        <div><dt>Jain fairness (completion ratios)</dt><dd id="cJain">—</dd></div>
+      </dl>
+      <p class="defs">Delay = completion tick − arrival tick − 2 free-flow
+      ticks, never negative. Wasted green = a green tick that discharged
+      nobody while demand waited on another phase. Jain fairness is over
+      per-approach completed/arrived ratios (1.00 = perfectly even).</p>
+    </section>
+  </div>
+
+  <section aria-label="Same demand, all three policies">
+    <h2>Same demand, all three policies (400 ticks, computed in your browser)</h2>
+    <p>This table runs the same simulation core headlessly over the identical
+    trace for each policy. Changing policy above replays that trace live;
+    changing scenario or seed generates a new trace for everyone.</p>
+    <div class="table-wrap">
+    <table>
+      <thead><tr>
+        <th scope="col">Policy</th><th scope="col">Completed</th>
+        <th scope="col">Mean delay</th><th scope="col">p95 delay</th>
+        <th scope="col">Ped mean wait</th><th scope="col">Ped max wait</th>
+        <th scope="col">Wasted green</th><th scope="col">Switches</th>
+        <th scope="col">Blocked</th>
+      </tr></thead>
+      <tbody id="compareBody"><tr><td colspan="9">Computing…</td></tr></tbody>
+    </table>
+    </div>
+  </section>
+
+  <section class="policies" aria-label="How the policies work">
+    <h2>How each policy actually decides</h2>
+    <article>
+      <h3>FIFO — oldest first</h3>
+      <p>The junction serves the phase containing the oldest waiting vehicle
+      (pedestrians count as an approach), subject to a 4-tick minimum green.
+      Fair by arrival order, but it pays the 2-tick yellow switch cost
+      whenever the oldest waiter is on the other axis — watch the switch
+      counter climb under balanced demand.</p>
+    </article>
+    <article>
+      <h3>Round-robin — fixed-time signal</h3>
+      <p>Equal fixed splits (NS 12, EW 12, PED 6 ticks) in rotation,
+      regardless of queues. Simple and predictable; it wastes green on empty
+      phases — worst under light traffic and pedestrian-light demand, which
+      the wasted-green counter makes visible.</p>
+    </article>
+    <article>
+      <h3>Adaptive — the Traffic Protocol</h3>
+      <p>Queue-weighted phase choice: it skips empty phases, extends green
+      while discharging, runs the pedestrian phase on demand with a
+      guaranteed maximum ped wait (guard at 24 ticks), preempts for emergency
+      vehicles (cost counted), and in the platoon scenario offsets its NS
+      phase toward the upstream platoon arrival — a green wave in miniature.
+      It is not magic: under overload every policy queues, and spillback
+      still blocks arrivals upstream.</p>
+    </article>
+  </section>
+
+  <section aria-label="Honest limits">
+    <h2>Honest limits</h2>
+    <ul>
+      <li>One junction, discrete ticks, one discharge lane per approach;
+      trucks consume double discharge capacity. No turning movements,
+      no driver behaviour, no real signal hardware.</li>
+      <li>Platoon/green wave is modelled as platooned arrivals plus an
+      offset parameter, not a full corridor of junctions — said plainly,
+      per the contract.</li>
+      <li>Gridlock is represented as finite approach storage (16 vehicles),
+      blocked upstream arrivals, and halved discharge when the junction is
+      saturated. Blocked vehicles are counted, never silently dropped:
+      arrived = completed + queued + blocked upstream, always.</li>
+      <li>Demand is synthetic and seeded. Same seed + scenario = same trace
+      for every policy; the trace fingerprint above lets you check.</li>
+    </ul>
+  </section>
+</main>
+
+<footer>
+  <p>Traffic Protocol — zero external resources, no build step. View source:
+  <code>web/traffic.js</code> is the whole simulation.</p>
+</footer>
+<noscript><p class="noscript">This demo needs JavaScript: the simulation runs
+entirely in your browser and nothing is sent anywhere.</p></noscript>
+<script src="traffic.js"></script>
+</body>
+</html>
