@@ -50,7 +50,8 @@ SCENARIOS = [
     "overload",
     "light",
 ]
-POLICIES = ["fifo", "round_robin", "adaptive"]
+POLICIES = ["fifo", "round_robin", "adaptive", "adaptive_no_ped_guard"]
+DEMO_POLICIES = ["fifo", "round_robin", "adaptive"]
 
 HELP = __doc__.strip() + "\n\nScenarios: %s\nPolicies:  %s\n" % (
     ", ".join(SCENARIOS),
@@ -209,7 +210,7 @@ def cmd_demo(argv):
     )
     print(header)
     print("-" * len(header))
-    for policy in POLICIES:
+    for policy in DEMO_POLICIES:
         metrics = call_simulate(simulate, scenario, policy, seed, ticks)
         if not isinstance(metrics, dict):
             raise CoreBroken(

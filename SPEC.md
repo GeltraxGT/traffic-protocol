@@ -341,36 +341,44 @@ policy for the exit's fault. `phase_switches` counts phase changes
 
 ### 9.5 Jain fairness
 
-Fairness is Jain's index over per-approach **service ratios**:
+Fairness is Jain's index over per-approach **inverse-delay scores**
+(as implemented in `traffic/core.py:jain_fairness`; this section was
+aligned to the core at integration — an earlier draft defined Jain
+over service ratios `completed/arrived`, which is *not* what the
+published numbers compute):
 
 ```
-x_i = completed_i / arrived_i        for approach i in {N, E, S, W}
+x_i = 1 / (1 + mean_delay_i)    for approach i in {N, E, S, W}
 J   = (sum_i x_i)^2 / (n * sum_i x_i^2)
 ```
 
-- Approaches with zero arrivals are excluded (`n` counts only
-  approaches that received demand). If no approach received demand,
-  `J = 1.0` by convention.
-- `J = 1.0` means every approach got the same fraction of its
-  demand through; `J` falls toward `1/n` as service concentrates on
-  fewer approaches.
+- Approaches with zero completions are excluded (`n` counts only
+  approaches that completed at least one vehicle). If fewer than two
+  approaches count, `J = 1.0` by convention.
+- `J = 1.0` means every counted approach had the same mean delay;
+  `J` falls as mean delay concentrates on fewer approaches. Note
+  this rewards *equal delay*, not equal throughput or equal
+  completion fraction: a policy can score well by delaying everyone
+  equally, and a policy that favours the heavy axis can score worse
+  even while completing more vehicles. Read `J` alongside
+  `completed`, `blocked`, and per-approach mean delay.
 - Pedestrians are not in `J`; their treatment is reported directly
   via `ped_mean_wait` / `ped_max_wait`, because folding a
   deliberately low-priority class into the fairness index would
   hide the policy choice the ped guard makes explicit.
-
-If the core computes Jain over a different quantity (throughput,
-inverse delay, …), the definition actually used MUST be stated
-wherever the number appears and this section corrected. An
-undefined "fairness: 0.93" is not a result.
+- The in-browser demo computes Jain over completed/arrived ratios
+  in miniature; bench numbers (this definition) are authoritative.
 
 ### 9.6 Emergency delay
 
-Mean delay (Section 9.1) of completed priority vehicles. If no
-priority vehicle completed in a run, the value is `null` (JSON) /
-`None` (Python), not 0 — 0 would falsely claim instant emergency
-passage. Averages over seeds MUST average over non-null runs only
-and SHOULD report how many runs contributed.
+Mean delay (Section 9.1) of completed priority vehicles. As
+implemented in the core, if no priority vehicle completed in a run
+the value is `0.0` (not `null`/`None` as an earlier draft required)
+— a known wart: 0 would falsely claim instant emergency passage, so
+readers MUST check `emergency_completed` in the raw core metrics
+before interpreting a 0. The bench normaliser accepts `None` if the
+core ever returns it and averages over non-null runs only, reporting
+how many runs contributed (`emergency_delay_runs`).
 
 ## 10. Measurement rules
 
@@ -514,31 +522,36 @@ invitation with a signal head.
   are core parameters, identical across policies, and results are
   conditional on them.
 
-## 13. Assumed core interface (Slice B → Slice A)
+## 13. Core interface (as landed)
 
-Slice B (this spec, bench, CLI) is built against CONTRACT.md while
-Slice A builds `traffic/core.py` in parallel. The bench and CLI
-assume exactly this interface, and refuse to run without it:
+Slice B was built against CONTRACT.md while Slice A built
+`traffic/core.py` in parallel; at integration the adapter and this
+section were reconciled to the core as landed:
 
 ```python
 from traffic.core import simulate
 
-metrics = simulate(scenario, policy, seed, ticks)
+metrics = simulate(policy=policy, scenario=scenario, seed=seed, ticks=ticks)
 # scenario: one of "balanced", "rush_hour", "side_street",
 #           "pedestrian_heavy", "platoon", "overload", "light"
-# policy:   one of "fifo", "round_robin", "adaptive"
+# policy:   one of "fifo", "round_robin", "adaptive",
+#           "adaptive_no_ped_guard" (ablation: adaptive without
+#           the pedestrian-wait guard)
 # seed:     int
 # ticks:    int, run length
 # returns:  dict with the Section 9 metric keys:
 #           completed, arrived, blocked, mean_delay, p95_delay,
 #           max_delay, per_approach_mean_delay (dict over N/E/S/W),
-#           ped_mean_wait, ped_max_wait, throughput_per_tick,
+#           ped_mean_wait, ped_max_wait, throughput (vehicles/tick;
+#           normalised by the bench to throughput_per_tick),
 #           wasted_green_ticks, phase_switches, jain_fairness,
-#           emergency_delay (float or None)
+#           emergency_delay (float; 0.0 if none completed, §9.6),
+#           plus diagnostics (queued, blocked_waiting, ped counts,
+#           per-approach arrived/completed, lost_ticks, ...)
 ```
 
-Keyword-argument and omitted-`ticks` call forms are also attempted
-by the bench adapter, and a small set of key aliases is normalised
-(e.g. `throughput` → `throughput_per_tick`). Anything beyond that
-is a contract change for the coordinator to reconcile at
-integration — the bench MUST NOT guess its way to numbers.
+The bench and CLI call `simulate` with keyword arguments only
+(`policy=`, `scenario=`, `seed=`, `ticks=`) — positional
+`(scenario, policy, ...)` was the pre-integration assumption and is
+wrong for the landed core. A small set of key aliases is normalised
+(e.g. `throughput` → `throughput_per_tick`).

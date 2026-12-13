@@ -51,7 +51,7 @@ SCENARIO_INTENT = {
     "light": "Sparse traffic; fixed signals waste the most here.",
 }
 
-POLICIES = ["fifo", "round_robin", "adaptive"]
+POLICIES = ["fifo", "round_robin", "adaptive", "adaptive_no_ped_guard"]
 
 # Required metric keys (CONTRACT.md). emergency_delay may be None.
 REQUIRED_KEYS = [
@@ -329,7 +329,7 @@ def parse_args(argv):
     )
     parser.add_argument(
         "--policies", default=",".join(POLICIES),
-        help="comma-separated policies (default: fifo,round_robin,adaptive)",
+        help="comma-separated policies (default: fifo,round_robin,adaptive,adaptive_no_ped_guard)",
     )
     parser.add_argument(
         "--output",
